@@ -35,9 +35,9 @@ python3 -m http.server 8765
 
 ## Updating links
 
-The 🤗 Models button in `index.html` carries `data-pending` and shows a "soon" badge. When its link is ready, set its `href`
-and remove `data-pending`. The arXiv button links to https://arxiv.org/abs/2611.34907, and the BibTeX block (`#bibtex`)
-carries the arXiv id.
+The buttons in `index.html` link to arXiv (https://arxiv.org/abs/2611.34907), the Hugging Face paper page, the code,
+the YouTube video and the RL planner on Hugging Face; the BibTeX block (`#bibtex`) carries the arXiv id. For a link
+that is not ready yet, give the button `data-pending`: it then shows a "soon" badge and does not navigate.
 
 ## Size
 
