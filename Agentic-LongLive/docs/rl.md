@@ -27,7 +27,10 @@ outputs per state (2,865 of 3,138 states pass the 0.2 reward filter) warm-starts
 - one-step off-policy pipelining.
 
 Rollouts come from an SGLang Qwen3-8B server that hot-loads each new adapter. The deployed checkpoint (GRPO seed 0,
-step 80) is merged into Qwen3-8B and served with EAGLE-3.
+step 80) is merged into Qwen3-8B and served with EAGLE-3. It is released as
+[Efficient-Large-Model/Agentic-LongLive-Planner-Qwen3-8B](https://huggingface.co/Efficient-Large-Model/Agentic-LongLive-Planner-Qwen3-8B)
+(16 GB, `scripts/download_weights.sh`), trained with this recipe; its `lora_adapter/` holds the adapter before
+merging.
 
 ## Data layout
 
@@ -63,8 +66,7 @@ Qwen3.6 judge (`bash scripts/rl/serve.sh judge`, step 1 below):
 3. **Best of 4** -> `sft/bestof.jsonl`.
 
 Story writing and best of 4 take extra time on top of the 40 minutes of the rollouts. Every step resumes where it
-stopped: run the script again after an interruption. The merged planner will be released as
-`Efficient-Large-Model/Agentic-LongLive-Planner-Qwen3-8B` (16 GB, `scripts/download_weights.sh`; coming soon).
+stopped: run the script again after an interruption.
 `storygen --preset hard` writes an entity-rich held-out set with Gemini.
 
 ## Requirements

@@ -113,6 +113,7 @@ Agentic LongLive runs its LongLive-2.0 generator from `LongLive2.0/`
 
 ## News
 
+- 🔥 [2026.12.02] We release the Agentic LongLive [RL memory planner](https://huggingface.co/Efficient-Large-Model/Agentic-LongLive-Planner-Qwen3-8B) (Qwen3-8B + GRPO LoRA, merged), trained with the released RL recipe.
 - 🔥 [2026.11.25] The [Agentic LongLive paper](https://arxiv.org/abs/2611.34907) is available on arXiv and [Hugging Face Papers](https://huggingface.co/papers/2611.34907).
 - 🔥 [2026.11.24] We release **Agentic LongLive**: an asynchronous LLM memory agent for real-time long video generation, with the full system on LongLive-2.0 and MiniMax-H3 generators, the LongStory-Online benchmark, robot-video memory and RL training of the memory planner. → [`Agentic-LongLive/`](Agentic-LongLive) · [Project page](https://nvlabs.github.io/LongLive/Agentic-LongLive/)
 - 🔥 [2026.10.08] The [Long-WAM paper](https://arxiv.org/abs/2610.10528) is available on arXiv.
@@ -169,14 +170,14 @@ remember.
 The full system runs on public generators, [LongLive-2.0-5B](https://huggingface.co/Efficient-Large-Model/LongLive-2.0-5B)
 and [FastH3-Omni](https://huggingface.co/FastVideo/FastVideo-FastH3-Omni-8-Step-V1) (a few-step distillation of
 [MiniMax-H3](https://huggingface.co/MiniMaxAI/MiniMax-H3) released by FastVideo), and on open agent models
-(Qwen3.6-35B-A3B, FLUX.2-klein-4B). See [checkpoints](Agentic-LongLive/README.md#checkpoints).
+(our RL planner on Qwen3-8B, Qwen3.6-35B-A3B, FLUX.2-klein-4B). See [checkpoints](Agentic-LongLive/README.md#checkpoints).
 
 | Model | Use |
 | --- | --- |
 | [LongLive-2.0-5B](https://huggingface.co/Efficient-Large-Model/LongLive-2.0-5B) | Real-time AR generator of the main LongStory-Online results |
 | [FastH3-Omni](https://huggingface.co/FastVideo/FastVideo-FastH3-Omni-8-Step-V1) | Few-step MiniMax-H3 generator with audio, used for the live demos |
 | [LongLive-H3](https://huggingface.co/Andyson/LongLive-H3) | Few-step chunked-AR MiniMax-H3 generator used with the agent |
-| Agentic-LongLive-Planner-Qwen3-8B (coming soon) | RL memory planner (Qwen3-8B + GRPO LoRA, merged) |
+| [Agentic-LongLive-Planner-Qwen3-8B](https://huggingface.co/Efficient-Large-Model/Agentic-LongLive-Planner-Qwen3-8B) | RL memory planner (Qwen3-8B + GRPO LoRA, merged) |
 
 → [Paper](https://arxiv.org/abs/2611.34907) · [Code and quick start](Agentic-LongLive) · [Checkpoints](Agentic-LongLive/README.md#checkpoints) ·
 [Project page](https://nvlabs.github.io/LongLive/Agentic-LongLive/)

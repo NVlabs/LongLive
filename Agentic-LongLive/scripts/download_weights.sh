@@ -14,9 +14,8 @@ mkdir -p "$C"
 hf download Efficient-Large-Model/LongLive-2.0-5B model_bf16.pt --local-dir "$C/LongLive-2.0-5B"
 hf download Wan-AI/Wan2.2-TI2V-5B --local-dir "$C/wan_models/Wan2.2-TI2V-5B" --exclude "assets/*" --exclude "examples/*"
 [ "$WHAT" = generator ] && exit 0
-# RL memory planner (Qwen3-8B + GRPO LoRA, merged; coming soon)
-hf download Efficient-Large-Model/Agentic-LongLive-Planner-Qwen3-8B --local-dir "$C/Agentic-LongLive-Planner" \
-  || echo "The RL planner is not released yet: run without it via --ablation configs/ablations/no_rl_planner.yaml"
+# RL memory planner (Qwen3-8B + GRPO LoRA, merged; lora_adapter/ holds the adapter alone)
+hf download Efficient-Large-Model/Agentic-LongLive-Planner-Qwen3-8B --local-dir "$C/Agentic-LongLive-Planner"
 hf download Tengyunw/qwen3_8b_eagle3
 hf download Qwen/Qwen3.6-35B-A3B-FP8
 hf download black-forest-labs/FLUX.2-klein-4B

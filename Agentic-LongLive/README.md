@@ -26,7 +26,7 @@ SPDX-License-Identifier: Apache-2.0
   <a href="https://github.com/NVlabs/LongLive/tree/main/Agentic-LongLive"><img src="https://img.shields.io/badge/GitHub-Code-181717" alt="Code"></a>
   <a href="https://nvlabs.github.io/LongLive/Agentic-LongLive/"><img src="https://img.shields.io/badge/Project-Page-76B900" alt="Project page"></a>
   <a href="https://www.youtube.com/watch?v=czP61EBbaa4"><img src="https://img.shields.io/badge/YouTube-Video-FF0000" alt="Watch Agentic LongLive on YouTube"></a>
-  <a href="https://huggingface.co/Efficient-Large-Model"><img src="https://img.shields.io/badge/Hugging_Face-Models-FFD21E" alt="Models on Hugging Face"></a>
+  <a href="https://huggingface.co/Efficient-Large-Model/Agentic-LongLive-Planner-Qwen3-8B"><img src="https://img.shields.io/badge/Hugging_Face-Models-FFD21E" alt="RL memory planner on Hugging Face"></a>
   <a href="#quick-start"><img src="https://img.shields.io/badge/Docs-Getting_Started-2563EB" alt="Getting started"></a>
   <a href="../LICENSE"><img src="https://img.shields.io/badge/Code_License-Apache_2.0-76B900" alt="Apache 2.0"></a>
 </p>
@@ -113,7 +113,7 @@ names (`agentic_longlive/agent`, `memory`, `runtime`, `backends`).
 | --- | --- | ---: | --- |
 | LongLive-2.0 generator | [Efficient-Large-Model/LongLive-2.0-5B](https://huggingface.co/Efficient-Large-Model/LongLive-2.0-5B) (`model_bf16.pt`) | 9.4 GB | LongLive-2.0 backend |
 | Wan2.2 text encoder + VAE | [Wan-AI/Wan2.2-TI2V-5B](https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B) | 32 GB | LongLive-2.0 backend |
-| **RL memory planner** (Qwen3-8B + LoRA, merged) | `Efficient-Large-Model/Agentic-LongLive-Planner-Qwen3-8B` — **coming soon** | 16 GB | agent |
+| **RL memory planner** (Qwen3-8B + LoRA, merged) | [Efficient-Large-Model/Agentic-LongLive-Planner-Qwen3-8B](https://huggingface.co/Efficient-Large-Model/Agentic-LongLive-Planner-Qwen3-8B) | 16 GB | agent |
 | EAGLE-3 draft for the planner | [Tengyunw/qwen3_8b_eagle3](https://huggingface.co/Tengyunw/qwen3_8b_eagle3) | 0.8 GB | agent (speed only) |
 | Checker / scene router | [Qwen/Qwen3.6-35B-A3B-FP8](https://huggingface.co/Qwen/Qwen3.6-35B-A3B-FP8) | 37 GB | agent |
 | Memory pictures | [black-forest-labs/FLUX.2-klein-4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B) | 16 GB | agent |
@@ -122,8 +122,9 @@ names (`agentic_longlive/agent`, `memory`, `runtime`, `backends`).
 | FastH3-Omni (optional) | [FastVideo/FastVideo-FastH3-Omni-8-Step-V1](https://huggingface.co/FastVideo/FastVideo-FastH3-Omni-8-Step-V1) | — | FastH3 worker |
 | LongStory-Online | in this repository: [`stories/longstory_online/`](stories/longstory_online) (+ `full/` control prompts) | 9 MB | benchmark |
 
-Until the RL planner is released, run the agent with the frozen Qwen3.6 planner
-(`--ablation configs/ablations/no_rl_planner.yaml`), or train it yourself ([below](#training-the-rl-memory-planner)).
+The planner repository also holds the GRPO LoRA before merging (`lora_adapter/`). To run the agent without the RL
+planner, use the frozen Qwen3.6 planner (`--ablation configs/ablations/no_rl_planner.yaml`); to train it yourself, see
+[below](#training-the-rl-memory-planner).
 
 ## Quick start
 
@@ -257,7 +258,9 @@ python scripts/run_robot.py --episode stories/robot/15_turn_fan_knob.json --imag
 ## Training the RL memory planner
 
 Teacher rollouts, an SFT warm start on the best of four, then GRPO with the v4 reward (text belief + image reward
-calibrated on downstream videos). Each seed trains on one H100; rollout, judge and image servers are shared.
+calibrated on downstream videos). Each seed trains on one H100; rollout, judge and image servers are shared. The
+released planner, [Agentic-LongLive-Planner-Qwen3-8B](https://huggingface.co/Efficient-Large-Model/Agentic-LongLive-Planner-Qwen3-8B), was
+trained with these scripts (GRPO seed 0, step 80).
 
 The training data is not released: `scripts/rl/collect.sh` makes it. It writes the 64 training and development
 stories with Qwen3.6-35B-A3B, runs the teacher rollouts (the GRPO state pool, about 40 minutes with the judge on two
