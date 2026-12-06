@@ -227,6 +227,12 @@ class CausalDiffusionInferencePipeline(torch.nn.Module):
         )
 
         # Step 1: Initialize KV cache to all zeros
+        if self.kv_cache_pos is not None:
+            if use_cfg and not self.kv_cache_neg:
+                self.clear_cache()
+            elif not use_cfg and self.kv_cache_neg:
+                self.kv_cache_neg = []
+                self.crossattn_cache_neg = []
         if self.kv_cache_pos is None:
             self._initialize_kv_cache(
                 batch_size=batch_size,
@@ -540,7 +546,8 @@ class CausalDiffusionInferencePipeline(torch.nn.Module):
             # ignores the current conditional_dict.
             for block_index in range(self.num_transformer_blocks):
                 self.crossattn_cache_pos[block_index]["is_init"] = False
-                self.crossattn_cache_neg[block_index]["is_init"] = False
+                if use_cfg:
+                    self.crossattn_cache_neg[block_index]["is_init"] = False
 
             # Update RoPE phase offset on shot boundaries.
             is_shot_boundary = self._is_shot_boundary(raw_prompts, chunk_index)
@@ -811,19 +818,20 @@ class CausalDiffusionInferencePipeline(torch.nn.Module):
                     "pinned_start": torch.tensor([-1], dtype=torch.long, device=device),
                     "pinned_len": torch.tensor([0], dtype=torch.long, device=device),
                 })
-                kv_cache_neg.append({
-                    "k": [clone_quantized_tensor(zero_qt) for _ in range(max_blocks)],
-                    "v": [clone_quantized_tensor(zero_qt) for _ in range(max_blocks)],
-                    "quantized": True,
-                    "block_token_size": block_token_size,
-                    "max_blocks": max_blocks,
-                    "num_heads": num_heads,
-                    "num_filled_blocks": 0,
-                    "global_end_index": torch.tensor([0], dtype=torch.long, device=device),
-                    "local_end_index": torch.tensor([0], dtype=torch.long, device=device),
-                    "pinned_start": torch.tensor([-1], dtype=torch.long, device=device),
-                    "pinned_len": torch.tensor([0], dtype=torch.long, device=device),
-                })
+                if self.guidance_scale != 1.0:
+                    kv_cache_neg.append({
+                        "k": [clone_quantized_tensor(zero_qt) for _ in range(max_blocks)],
+                        "v": [clone_quantized_tensor(zero_qt) for _ in range(max_blocks)],
+                        "quantized": True,
+                        "block_token_size": block_token_size,
+                        "max_blocks": max_blocks,
+                        "num_heads": num_heads,
+                        "num_filled_blocks": 0,
+                        "global_end_index": torch.tensor([0], dtype=torch.long, device=device),
+                        "local_end_index": torch.tensor([0], dtype=torch.long, device=device),
+                        "pinned_start": torch.tensor([-1], dtype=torch.long, device=device),
+                        "pinned_len": torch.tensor([0], dtype=torch.long, device=device),
+                    })
             else:
                 kv_cache_pos.append({
                     "k": torch.zeros([batch_size, kv_cache_size, num_heads, head_dim], dtype=dtype, device=device),
@@ -838,19 +846,20 @@ class CausalDiffusionInferencePipeline(torch.nn.Module):
                     "pinned_start": torch.tensor([-1], dtype=torch.long, device=device),
                     "pinned_len": torch.tensor([0], dtype=torch.long, device=device),
                 })
-                kv_cache_neg.append({
-                    "k": torch.zeros([batch_size, kv_cache_size, num_heads, head_dim], dtype=dtype, device=device),
-                    "v": torch.zeros([batch_size, kv_cache_size, num_heads, head_dim], dtype=dtype, device=device),
-                    "quantized": False,
-                    "block_token_size": block_token_size,
-                    "max_blocks": max_blocks,
-                    "num_heads": num_heads,
-                    "num_filled_blocks": 0,
-                    "global_end_index": torch.tensor([0], dtype=torch.long, device=device),
-                    "local_end_index": torch.tensor([0], dtype=torch.long, device=device),
-                    "pinned_start": torch.tensor([-1], dtype=torch.long, device=device),
-                    "pinned_len": torch.tensor([0], dtype=torch.long, device=device),
-                })
+                if self.guidance_scale != 1.0:
+                    kv_cache_neg.append({
+                        "k": torch.zeros([batch_size, kv_cache_size, num_heads, head_dim], dtype=dtype, device=device),
+                        "v": torch.zeros([batch_size, kv_cache_size, num_heads, head_dim], dtype=dtype, device=device),
+                        "quantized": False,
+                        "block_token_size": block_token_size,
+                        "max_blocks": max_blocks,
+                        "num_heads": num_heads,
+                        "num_filled_blocks": 0,
+                        "global_end_index": torch.tensor([0], dtype=torch.long, device=device),
+                        "local_end_index": torch.tensor([0], dtype=torch.long, device=device),
+                        "pinned_start": torch.tensor([-1], dtype=torch.long, device=device),
+                        "pinned_len": torch.tensor([0], dtype=torch.long, device=device),
+                    })
 
         self.kv_cache_pos = kv_cache_pos  # always store the clean cache
         self.kv_cache_neg = kv_cache_neg  # always store the clean cache
@@ -869,11 +878,12 @@ class CausalDiffusionInferencePipeline(torch.nn.Module):
                 "v": torch.zeros([batch_size, 512, num_heads, head_dim], dtype=dtype, device=device),
                 "is_init": False
             })
-            crossattn_cache_neg.append({
-                "k": torch.zeros([batch_size, 512, num_heads, head_dim], dtype=dtype, device=device),
-                "v": torch.zeros([batch_size, 512, num_heads, head_dim], dtype=dtype, device=device),
-                "is_init": False
-            })
+            if self.guidance_scale != 1.0:
+                crossattn_cache_neg.append({
+                    "k": torch.zeros([batch_size, 512, num_heads, head_dim], dtype=dtype, device=device),
+                    "v": torch.zeros([batch_size, 512, num_heads, head_dim], dtype=dtype, device=device),
+                    "is_init": False
+                })
 
         self.crossattn_cache_pos = crossattn_cache_pos  # always store the clean cache
         self.crossattn_cache_neg = crossattn_cache_neg  # always store the clean cache
