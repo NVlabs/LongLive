@@ -53,13 +53,20 @@ python scripts/evaluate.py --runs ours=outputs/ours_s0,outputs/ours_s1,outputs/o
 
 Outputs:
 
-* `results/table.md`: all 25 stories, the hand-written stories and LongStory-Hard;
-* `results/scores.json`: every method, subset and story;
+* `results/table.md`: all 25 stories, the hand-written stories and LongStory-Hard, each with the stories scored out
+  of the benchmark's and a coverage table (judged / planned comparisons per metric);
+* `results/scores.json`: every method, subset and story, with the same coverage (`planned`, `judged`, `missing`);
 * `results/compare.{md,json}`: the paired differences;
 * `<run>/eval/`: the judge records (`suite.json`, `identity.json`), the judge frames and the run's `scores.json`.
 
 Records are cached, so an interrupted evaluation resumes where it stopped and `--judge none` only re-aggregates.
 One seed of one method costs about 1,350 judge calls: 857 shots, 140 revisit pairs and up to 349 protagonist pairs.
+
+A judge call that fails leaves its record missing, and the next run retries it. Until then the comparison is left
+out of its metric (or scored 0 where the metric's definition says so, see `agentic_longlive/eval/metrics.py`), so a
+score with missing records is not comparable to a complete one. The coverage table shows every missing record, and
+`evaluate.py` warns about each run that has one: re-run with the judge until nothing is missing before reporting
+numbers.
 
 **Judges.** The paper uses Gemini 3.8 Flash at temperature 0 with JSON output (`--judge gemini`). Credentials come
 from `GEMINI_SERVICE_ACCOUNT` (Vertex AI) or, with `--judge-backend studio`, from `GEMINI_API_KEY`. Any
