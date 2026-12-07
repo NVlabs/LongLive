@@ -437,6 +437,8 @@ For single-GPU inference, use `python` directly:
 python inference.py --config_path configs/nvfp4/inference_nvfp4.yaml
 ```
 
+When writing a finished video, `inference.py` skips the final clean K/V cache update. Pipeline callers that need the final cache for a subsequent block can leave `skip_final_cache_update` at its default of `False`.
+
 There are two recommended checkpoint styles for NVFP4 inference:
 
 FourOverSix compact/materialized NVFP4 checkpoint:
