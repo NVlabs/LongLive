@@ -20,6 +20,11 @@ cached in ``<run>/<cache>/`` and only missing ones are requested, so the command
 story), ``table.md`` and, with ``--compare``, ``compare.json`` / ``compare.md``. Each run also gets
 ``<run>/<cache>/scores.json``.
 
+A failed judge call leaves its record missing until a re-run fills it in, and the comparison is not fully scored
+until then. ``table.md`` and ``scores.json`` therefore carry the coverage of every judge-based metric (planned, judged
+and missing comparisons) and the stories scored out of the benchmark's, and every run with missing records is named
+in a warning.
+
 Credentials come from the environment: ``GEMINI_SERVICE_ACCOUNT`` (Vertex AI service-account JSON) or, with
 ``--judge-backend studio``, ``GEMINI_API_KEY``; ``OPENAI_API_KEY`` (or ``--judge-api-key-env``) for ``openai``.
 """
@@ -109,6 +114,8 @@ def main() -> None:
     compare = [m if m in methods else parse_method(m)[0] for m in args.compare] if args.compare else None
 
     stories = Path(args.stories)
+    bench = sorted(p.stem for p in stories.glob("*.json"))
+    expected = {sub: sum(M.subset_ok(k, sub) for k in bench) for sub in M.SUBSETS} if bench else {}
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     judge = build_judge(args)
@@ -151,6 +158,10 @@ def main() -> None:
                 if len(run.videos) < len(run.story) or scores["judged_shots"] < len(run.videos):
                     print(f"warning: {run_dir}: {len(run.videos)}/{len(run.story)} shots generated, "
                           f"{scores['judged_shots']} judged", flush=True)
+                missing = M.missing_text(scores["coverage"])
+                if missing:
+                    print(f"warning: {run_dir}: planned comparisons without a judge record ({missing}); they are "
+                          f"not fully scored until a re-run with a judge fills them in", flush=True)
                 run.eval_dir.mkdir(parents=True, exist_ok=True)
                 (run.eval_dir / "scores.json").write_text(json.dumps(
                     {"story": run.key, "run": str(run_dir), **scores,
@@ -162,7 +173,7 @@ def main() -> None:
             seeds.append(runs)
         seeds_of[name] = seeds
         results[name] = {"roots": [str(r) for r in roots],
-                         "subsets": {sub: M.summarize(seeds, sub) for sub in M.SUBSETS},
+                         "subsets": {sub: M.summarize(seeds, sub, expected.get(sub)) for sub in M.SUBSETS},
                          "per_story": [{k: s["means"] for k, s in runs.items()} for runs in seeds]}
 
     judge_name = getattr(judge, "name", None) if judge is not None else "cached records"
@@ -170,9 +181,23 @@ def main() -> None:
                                                 indent=1))
     lines = []
     for sub, title in (("all", "All 25 stories"), ("hand_written", "Hand-written (9)"), ("hard", "LongStory-Hard (16)")):
-        lines += [f"### {title}", "", M.markdown_table({n: r["subsets"][sub] for n, r in results.items()}), ""]
+        rows = {n: r["subsets"][sub] for n, r in results.items()}
+        lines += [f"### {title}", "", M.markdown_table(rows), ""]
+        cov = M.markdown_coverage(rows)
+        if cov:
+            lines += ["Coverage (judged / planned comparisons, summed over seeds):", "", cov, ""]
+        missing = {n: M.missing_text(r["coverage"]) for n, r in rows.items()}
+        if any(missing.values()):
+            lines += ["**Warning:** planned comparisons without a judge record: "
+                      + "; ".join(f"{n}: {t}" for n, t in missing.items() if t)
+                      + ". They are not fully scored until a re-run with a judge fills them in.", ""]
     (out / "table.md").write_text("\n".join(lines))
     print("\n" + "\n".join(lines))
+    for name, r in results.items():
+        missing = M.missing_text(r["subsets"]["all"]["coverage"])
+        if missing:
+            print(f"warning: {name} has planned comparisons without a judge record ({missing}); see the coverage "
+                  f"table and the run warnings above", flush=True)
 
     if compare:
         a, b = compare
