@@ -503,3 +503,17 @@ Decode saved VAE latents:
 python scripts/decode_vae_latents.py --help
 python scripts/decode_lightvae_latents.py --help
 ```
+
+### Three-slot BF16 history
+
+Set `inference.three_slot_cache: true` in the YAML config to enable compact
+history for eager, single-GPU text-to-video inference. With the 32-frame
+local window, eight latent frames per block and an eight-frame global sink,
+the cache keeps three completed blocks. Attention combines those blocks with
+the current block and still sees up to 32 latent frames. When a prompt starts
+a new shot, the cache keeps the pinned shot block across subsequent evictions.
+
+The option defaults to false. It applies to single-video BF16 requests with
+guidance 1.0, multi-shot sinks and standard clean updates, starting at frame
+zero. Other configurations, including quantized K/V, sequence parallelism,
+compiled generation and shot clean recaching, use the existing cache layout.
