@@ -228,6 +228,57 @@ def test_measure_and_score(tmp_path, videos):
     assert means["framing"] == 1.0 and means["imaging"] == pytest.approx(0.6)
     assert scores["story_level"]["imaging_drift"] is None  # stories shorter than two minutes have no drift
 
+    # coverage: every planned comparison has its records (same_protagonist: shots 1, 3, 4, 5; shot 4 unseen needs no
+    # pair; location: scene changes 2, 3, 4; revisit: (1, 3), (2, 4); no continuation pairs were requested)
+    cov = scores["coverage"]
+    assert {m: (c["judged"], c["planned"]) for m, c in cov.items()} == {
+        "state": (6, 6), "identity": (6, 6), "same_protagonist": (4, 4), "location": (3, 3), "revisit": (2, 2),
+        "artifacts": (6, 6), "framing": (6, 6), "content": (6, 6), "location_all": (6, 6), "place_continuation": (0, 0)}
+    assert M.missing_text(cov) == ""
+
+    # a failed protagonist pair (0:3) and a failed shot judge (shot 2) are reported as missing
+    measured = load_measurements(run)
+    del measured["identity"]["pairs"]["0:3"]
+    del measured["suite"]["shots"]["2"]["judge"]
+    scores = M.run_scores(run.story, measured, vis)
+    assert scores["means"]["same_protagonist"] == pytest.approx(0.5)  # shot 3 left out: (0.75 + 0 + 0.75) / 3
+    cov = scores["coverage"]
+    assert cov["same_protagonist"] == {"planned": 4, "judged": 3, "missing": 1}
+    assert cov["location"] == {"planned": 3, "judged": 2, "missing": 1}
+    assert cov["revisit"] == {"planned": 2, "judged": 1, "missing": 1}  # (2, 4) needs the shot judge of shot 2
+    assert cov["artifacts"] == {"planned": 6, "judged": 5, "missing": 1}
+    assert "same_protagonist 1 of 4" in M.missing_text(cov)
+
+
+def test_missing_protagonist_records_are_reported(tmp_path):
+    """Five passing and six failing protagonist pairs score 5/11; deleting the six failing records leaves 5/5, which
+    the coverage reports as six missing comparisons out of eleven."""
+    n = 12
+    path = tmp_path / "story.json"
+    path.write_text(json.dumps({
+        "id": "solo", "setup": {"title": "Solo", "style": "live action",
+                                "cast": [{"id": "mia", "name": "Mia", "description": "Mia, a baker."}]},
+        "shots": [{"prompt": f"Shot {i}.", "annotation": {"scene": "kitchen", "state": {"apron": "red"}}}
+                  for i in range(n)]}))
+    story = Story.load(path)
+    shot = {"location": "kitchen", "framing_match": True, "content": 2, "artifacts": False,
+            "facts": {"apron": "confirmed"}, "protagonist_visible": True, "protagonist_match": True}
+    suite = {"shots": {str(i): {"judge": dict(shot)} for i in range(n)}, "pairs": {}}
+    pairs = {f"0:{j}": {"person": 5 if j <= 5 else 1} for j in range(1, n)}
+    vis = {str(i): True for i in range(n)}
+    full = M.run_scores(story, {"suite": suite, "identity": {"ref": 0, "pairs": pairs}}, vis)
+    assert full["means"]["same_protagonist"] == pytest.approx(5 / 11)
+    assert full["coverage"]["same_protagonist"] == {"planned": 11, "judged": 11, "missing": 0}
+
+    passing = {k: v for k, v in pairs.items() if v["person"] == 5}
+    pruned = M.run_scores(story, {"suite": suite, "identity": {"ref": 0, "pairs": passing}}, vis)
+    assert pruned["means"]["same_protagonist"] == 1.0  # a missing record is left out until a re-run fills it in ...
+    assert pruned["coverage"]["same_protagonist"] == {"planned": 11, "judged": 5, "missing": 6}  # ... and reported
+    assert M.missing_text(pruned["coverage"]) == "same_protagonist 6 of 11"
+    seed = {"solo": pruned}
+    summary = M.summarize([seed], "all", expected_stories=25)
+    assert summary["coverage"]["same_protagonist"]["missing"] == 6 and M.stories_cell(summary) == "1/25"
+
 
 def test_aggregation_and_bootstrap():
     def scores(values):
@@ -247,6 +298,14 @@ def test_aggregation_and_bootstrap():
     table = M.markdown_table({"A": summary})
     assert "| A | 2 | 2 | 4 | 75.0 |" in table
 
+    a["s1"]["coverage"] = {"same_protagonist": {"planned": 4, "judged": 3, "missing": 1}}
+    s = M.summarize([a, a], "all", expected_stories=25)
+    assert s["coverage"]["same_protagonist"] == {"planned": 8, "judged": 6, "missing": 2}
+    assert s["stories_per_seed"] == [2, 2] and M.stories_cell(s) == "2/25"
+    assert "| A | 2/25 | 6/8 (2 missing) |" in M.markdown_coverage({"A": s})
+    assert M.missing_text(s["coverage"]) == "same_protagonist 2 of 8"
+    assert "| A | 2 | 2/25 | 4 | 75.0 |" in M.markdown_table({"A": s})
+
 
 def test_mir_score():
     e1, e2, e3 = np.eye(3)
@@ -264,6 +323,11 @@ def test_cli(tmp_path, videos):
         run = load_run(find_runs(root)[0], tmp_path / "stories")
         vis = J.load_visibility(tmp_path / "stories" / "eval" / "expected_visible.json")["tiny"]
         measure_run(run, FakeJudge(good), vis, workers=2, log=lambda *_: None)
+    # B: one failed protagonist pair (shot 5 against the first appearance)
+    identity_path = tmp_path / "outputs" / "b" / "tiny" / "eval" / "identity.json"
+    identity = json.loads(identity_path.read_text())
+    del identity["pairs"]["0:5"]
+    identity_path.write_text(json.dumps(identity))
     out = tmp_path / "results"
     cmd = [sys.executable, str(ROOT / "scripts" / "evaluate.py"), "--runs", f"A={tmp_path / 'outputs/a'}",
            f"B={tmp_path / 'outputs/b'}", "--compare", "A", "B", "--stories", str(tmp_path / "stories"),
@@ -277,3 +341,17 @@ def test_cli(tmp_path, videos):
     assert compare["artifacts"]["diff"] == pytest.approx(1 / 6) and compare["location"]["diff"] == pytest.approx(-1 / 3)
     assert "Same prot." in (out / "table.md").read_text()
     assert (tmp_path / "outputs" / "a" / "tiny" / "eval" / "scores.json").is_file()
+
+    # coverage: stories out of the benchmark's, missing records in the table, scores.json and the warnings
+    table = (out / "table.md").read_text()
+    assert "| A | 1 | 1/1 | 6 |" in table and "Coverage (judged / planned comparisons" in table
+    assert "| B | 1/1 | 6/6 | 6/6 | 3/4 (1 missing) |" in table
+    assert "**Warning:** planned comparisons without a judge record: B: same_protagonist 1 of 4." in table
+    assert scores["A"]["subsets"]["all"]["coverage"]["same_protagonist"]["missing"] == 0
+    assert scores["B"]["subsets"]["all"]["coverage"]["same_protagonist"] == {"planned": 4, "judged": 3, "missing": 1}
+    assert scores["B"]["subsets"]["all"]["stories_expected"] == 1
+    assert "outputs/b/tiny: planned comparisons without a judge record (same_protagonist 1 of 4)" in proc.stdout
+    assert "warning: B has planned comparisons without a judge record" in proc.stdout
+    assert "warning: A" not in proc.stdout
+    run_scores = json.loads((tmp_path / "outputs" / "b" / "tiny" / "eval" / "scores.json").read_text())
+    assert run_scores["coverage"]["same_protagonist"]["missing"] == 1

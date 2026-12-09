@@ -313,6 +313,37 @@ Inference notes:
 - `inference.multi_shot_sink` enables the multi-shot attention sink.
 - `inference.multi_shot_rope_offset` controls the multi-shot RoPE offset.
 
+### Three-slot BF16 history
+
+For a single text-to-video request, the cache can store three completed
+eight-frame blocks and use the current block's K/V directly during attention.
+This preserves the 32-latent-frame attention window, the eight-frame global
+sink and the pinned shot block across evictions.
+
+To opt in, use these settings in `configs/inference.yaml` (the option defaults
+to `false`):
+
+```yaml
+model_kwargs:
+  local_attn_size: 32
+  num_frame_per_block: 8
+inference:
+  three_slot_cache: true
+  sink_size: 8
+  multi_shot_sink: true
+  guidance_scale: 1.0
+  kv_quant: false
+  shot_clean_recache: false
+```
+
+With `multi_shot_sink: true`, the pipeline uses `sink_size` as the global
+sink size. Run eager, single-GPU BF16 inference with gradients disabled, a
+batch size of one and unquantized K/V. Start at frame zero with no initial
+latent, use the configured spatial token count per frame, and leave
+`inference.independent_first_frame` disabled. The generator must be
+uncompiled and `LLV2_DEFER_KV_UPDATES` must be unset or set to a value other
+than `1`. Requests outside these conditions use the existing cache layout.
+
 ### Image-to-Video (I2V) Inference
 
 I2V conditions the rollout on a single image: its latent is held clean
@@ -437,6 +468,8 @@ For single-GPU inference, use `python` directly:
 python inference.py --config_path configs/nvfp4/inference_nvfp4.yaml
 ```
 
+When writing a finished video, `inference.py` skips the final clean K/V cache update. Pipeline callers that need the final cache for a subsequent block can leave `skip_final_cache_update` at its default of `False`.
+
 There are two recommended checkpoint styles for NVFP4 inference:
 
 FourOverSix compact/materialized NVFP4 checkpoint:
@@ -503,17 +536,3 @@ Decode saved VAE latents:
 python scripts/decode_vae_latents.py --help
 python scripts/decode_lightvae_latents.py --help
 ```
-
-### Three-slot BF16 history
-
-Set `inference.three_slot_cache: true` in the YAML config to enable compact
-history for eager, single-GPU text-to-video inference. With the 32-frame
-local window, eight latent frames per block and an eight-frame global sink,
-the cache keeps three completed blocks. Attention combines those blocks with
-the current block and still sees up to 32 latent frames. When a prompt starts
-a new shot, the cache keeps the pinned shot block across subsequent evictions.
-
-The option defaults to false. It applies to single-video BF16 requests with
-guidance 1.0, multi-shot sinks and standard clean updates, starting at frame
-zero. Other configurations, including quantized K/V, sequence parallelism,
-compiled generation and shot clean recaching, use the existing cache layout.

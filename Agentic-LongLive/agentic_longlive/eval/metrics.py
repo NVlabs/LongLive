@@ -23,6 +23,13 @@ stories longer than two minutes) and ``mir`` (ArcFace, StoryEngine protocol).
 Aggregation as in the paper: per-shot metrics are pooled over all shots of all stories of one seed, story-level
 metrics are averaged over stories, and seeds are averaged. Paired differences between two methods use the shots
 present in both (same story, shot and seed index) with a story-clustered bootstrap (2000 draws) 95% interval.
+
+Coverage: for every judge-based metric, :func:`coverage` counts the comparisons the plan calls for, those that have
+every judge record they need and those that do not. A missing record is a judge call that failed (or has not been
+made yet); the next ``measure_run`` retries it. Until then the comparison is left out of the metric's denominator
+(a missing shot judge for the shot-judge metrics, a missing place pair for ``revisit``, a missing protagonist pair for
+``same_protagonist``) or scored 0 where the definitions above say so. Read a score together with its coverage:
+``evaluate.py`` prints the coverage table and warns about every run with missing records.
 """
 
 from __future__ import annotations
@@ -32,6 +39,7 @@ from collections import defaultdict
 from typing import Any, Dict, List, Optional
 
 from ..story import Story
+from .judge import place_pairs
 from .runs import is_hard
 
 # name -> (column title, higher is better, shown as a percentage)
@@ -56,6 +64,9 @@ SHOT_METRICS = ("state", "identity", "same_protagonist", "location", "revisit", 
                 "content", "location_all", "place_continuation")
 STORY_METRICS = ("imaging_drift", "mir")
 SUBSETS = ("all", "hand_written", "hard")
+# judge-based metrics whose coverage is reported (imaging and the story-level metrics need no judge record)
+COVERED = ("state", "identity", "same_protagonist", "location", "revisit", "artifacts", "framing", "content",
+           "location_all", "place_continuation")
 
 PerShot = Dict[str, Dict[int, float]]
 
@@ -123,6 +134,67 @@ def same_protagonist(shots: Dict[int, Dict[str, Any]], identity: Dict[str, Any],
     return values
 
 
+def coverage(story: Story, suite: Dict[str, Any], identity: Optional[Dict[str, Any]] = None,
+             visibility: Optional[Dict[str, bool]] = None) -> Dict[str, Dict[str, int]]:
+    """metric -> {"planned", "judged", "missing"}: the judge records behind the judge-based metrics of one run.
+
+    Planned comparisons: ``state`` the shots with an expected state, ``identity`` every shot of a story with a cast,
+    ``same_protagonist`` the planned-visible shots other than the reference, ``location`` the scene changes,
+    ``revisit`` / ``place_continuation`` the place pairs (continuation pairs only when they were requested), and the
+    other metrics every shot. A comparison is judged when every record it needs exists: the shot judge of its shot,
+    the place pair (``revisit``: and both shot judges), the protagonist pair against the reference. Shots that were
+    not generated count as missing too.
+    """
+    ann = [(story.annotations[i] if i < len(story.annotations) else None) or {} for i in range(len(story))]
+    scenes = [a.get("scene") for a in ann]
+    shots = {int(k): v for k, v in (suite.get("shots") or {}).items()}
+    pairs = suite.get("pairs") or {}
+
+    def judged(i: int) -> Optional[Dict[str, Any]]:
+        return (shots.get(i) or {}).get("judge") or None
+
+    need: Dict[str, List[bool]] = {m: [] for m in COVERED}  # one entry per planned comparison: judged?
+    for i in range(len(story)):
+        ok = judged(i) is not None
+        for m in ("artifacts", "framing", "content", "location_all"):
+            need[m].append(ok)
+        if ann[i].get("state"):
+            need["state"].append(ok)
+        if story.setup.cast:
+            need["identity"].append(ok)
+        if i > 0 and scenes[i - 1] and scenes[i] != scenes[i - 1]:
+            need["location"].append(ok)
+    continuation = any(p.get("kind") == "continuation" for p in pairs.values())
+    for a, b, kind in place_pairs(story, continuation):
+        has_place = (pairs.get(f"{a}:{b}") or {}).get("place") is not None
+        if kind == "revisit":
+            need["revisit"].append(has_place and judged(a) is not None and judged(b) is not None)
+        else:
+            need["place_continuation"].append(has_place)
+    if visibility is not None:
+        ref = (identity or {}).get("ref")
+        protagonist_pairs = (identity or {}).get("pairs") or {}
+        seen = [i for i in sorted(shots) if (judged(i) or {}).get("protagonist_visible")]
+        for key, wanted in visibility.items():
+            j = int(key)
+            if not wanted or j == ref:
+                continue
+            record = judged(j)
+            if record is None:
+                need["same_protagonist"].append(False)
+            elif record.get("protagonist_visible"):
+                # needs identity.json for the run's first appearance and the pair against it
+                need["same_protagonist"].append(ref == seen[0] and f"{ref}:{j}" in protagonist_pairs)
+            else:
+                need["same_protagonist"].append(True)
+    return {m: {"planned": len(v), "judged": sum(v), "missing": len(v) - sum(v)} for m, v in need.items()}
+
+
+def missing_text(cov: Dict[str, Dict[str, int]]) -> str:
+    """'same_protagonist 1 of 12, revisit 2 of 6' for the metrics with missing records ('' when none)."""
+    return ", ".join(f"{m} {c['missing']} of {c['planned']}" for m, c in cov.items() if c.get("missing"))
+
+
 def imaging_drift(suite: Dict[str, Any]) -> Optional[float]:
     """Imaging quality of shots starting in the last minute minus shots starting in the first (needs durations)."""
     shots = {int(k): v for k, v in (suite.get("shots") or {}).items()}
@@ -154,22 +226,31 @@ def run_scores(story: Story, measurements: Dict[str, Any], visibility: Optional[
     means = {m: _mean(v.values()) for m, v in per.items()}
     means.update(story_level)
     return {"per_shot": per, "story_level": story_level, "means": means, "n": {m: len(v) for m, v in per.items()},
-            "judged_shots": sum(1 for r in (measurements["suite"].get("shots") or {}).values() if r.get("judge"))}
+            "judged_shots": sum(1 for r in (measurements["suite"].get("shots") or {}).values() if r.get("judge")),
+            "coverage": coverage(story, measurements["suite"], measurements.get("identity"), visibility)}
 
 
 def subset_ok(key: str, subset: str) -> bool:
     return subset == "all" or (subset == "hard") == is_hard(key)
 
 
-def summarize(seeds: List[Dict[str, Dict]], subset: str = "all") -> Dict[str, Any]:
-    """seeds: [{story key: run_scores(...)}] -> metric -> value (pooled over shots per seed, mean over seeds)."""
+def summarize(seeds: List[Dict[str, Dict]], subset: str = "all",
+              expected_stories: Optional[int] = None) -> Dict[str, Any]:
+    """seeds: [{story key: run_scores(...)}] -> metric -> value (pooled over shots per seed, mean over seeds).
+
+    Also ``coverage`` (planned / judged / missing comparisons per metric, summed over seeds), ``stories_per_seed`` and,
+    when given, ``stories_expected`` (the number of benchmark stories in the subset)."""
     res: Dict[str, List[float]] = defaultdict(list)
     counts: Dict[str, int] = defaultdict(int)
+    cov = {m: {"planned": 0, "judged": 0, "missing": 0} for m in COVERED}
     for runs in seeds:
         pooled: Dict[str, List[float]] = defaultdict(list)
         stories: Dict[str, List[float]] = defaultdict(list)
         selected = {k: v for k, v in runs.items() if subset_ok(k, subset)}
         for scores in selected.values():
+            for m, c in (scores.get("coverage") or {}).items():
+                for k in cov.setdefault(m, {"planned": 0, "judged": 0, "missing": 0}):
+                    cov[m][k] += c.get(k, 0)
             for m in SHOT_METRICS:
                 pooled[m] += list(scores["per_shot"].get(m, {}).values())
             for m in STORY_METRICS:
@@ -188,6 +269,10 @@ def summarize(seeds: List[Dict[str, Dict]], subset: str = "all") -> Dict[str, An
     out = {m: (sum(v) / len(v) if v else None) for m, v in res.items()}
     out["n"] = dict(counts)
     out["seeds"] = len(seeds)
+    out["coverage"] = cov
+    out["stories_per_seed"] = [int(n) for n in res["stories"]]
+    if expected_stories is not None:
+        out["stories_expected"] = expected_stories
     return out
 
 
@@ -246,10 +331,36 @@ def markdown_table(rows: Dict[str, Dict[str, Any]], columns=TABLE + SUPPLEMENT) 
     line = "|" + "---|" * (4 + len(columns))
     body = []
     for name, r in rows.items():
-        stories = r.get("stories")
         shots = r.get("shots")
-        body.append(f"| {name} | {r.get('seeds')} | {'--' if stories is None else round(stories)} | "
+        body.append(f"| {name} | {r.get('seeds')} | {stories_cell(r)} | "
                     f"{'--' if shots is None else round(shots)} | " + " | ".join(fmt(c, r.get(c)) for c in columns) + " |")
+    return "\n".join([head, line, *body])
+
+
+def stories_cell(r: Dict[str, Any]) -> str:
+    """Stories scored: '25/25' (out of the benchmark stories when known; one count per seed if they differ)."""
+    per_seed, expected = r.get("stories_per_seed") or [], r.get("stories_expected")
+    if not per_seed:
+        return "--" if r.get("stories") is None else str(round(r["stories"]))
+    text = str(per_seed[0]) if len(set(per_seed)) == 1 else ",".join(map(str, per_seed))
+    return text if expected is None else f"{text}/{expected}"
+
+
+def markdown_coverage(rows: Dict[str, Dict[str, Any]]) -> str:
+    """rows: method -> summarize(...) result. Judged / planned comparisons per metric, summed over seeds."""
+    planned = [r.get("coverage") or {} for r in rows.values()]
+    columns = [m for m in COVERED if any((c.get(m) or {}).get("planned") for c in planned)]
+    if not columns:
+        return ""
+    head = "| Method | Stories | " + " | ".join(METRICS[m][0] for m in columns) + " |"
+    line = "|" + "---|" * (2 + len(columns))
+    body = []
+    for name, r in rows.items():
+        cells = []
+        for m in columns:
+            c = (r.get("coverage") or {}).get(m) or {"planned": 0, "judged": 0, "missing": 0}
+            cells.append(f"{c['judged']}/{c['planned']}" + (f" ({c['missing']} missing)" if c["missing"] else ""))
+        body.append(f"| {name} | {stories_cell(r)} | " + " | ".join(cells) + " |")
     return "\n".join([head, line, *body])
 
 
