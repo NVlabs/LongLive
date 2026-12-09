@@ -636,6 +636,7 @@ for i, batch_data in tqdm(enumerate(dataloader), disable=(local_rank != 0)):
         noise=sampled_noise,
         text_prompts=prompts,
         return_latents=save_latents_only,
+        skip_final_cache_update=True,
     )
     if initial_latent is not None:
         inference_kwargs["initial_latent"] = initial_latent

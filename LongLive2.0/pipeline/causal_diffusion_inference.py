@@ -171,7 +171,9 @@ class CausalDiffusionInferencePipeline(torch.nn.Module):
         text_prompts: List[List[str]],
         initial_latent: Optional[torch.Tensor] = None,
         return_latents: bool = False,
-        start_frame_index: Optional[int] = 0
+        start_frame_index: Optional[int] = 0,
+        *,
+        skip_final_cache_update: bool = False,
     ) -> torch.Tensor:
         """
         Perform inference on the given noise and text prompts.
@@ -185,6 +187,8 @@ class CausalDiffusionInferencePipeline(torch.nn.Module):
                 If num_input_frames is greater than 1, perform video extension.
             return_latents (bool): Whether to return the latents.
             start_frame_index (int): In long video generation, where does the current window start?
+            skip_final_cache_update (bool): Skip writing clean K/V for the last block
+                of a completed video. Leave disabled if a caller will read that cache.
         Outputs:
             video (torch.Tensor): The generated video tensor of shape
                 (batch_size, num_frames, num_channels, height, width). It is normalized to be in the range [0, 1].
@@ -344,6 +348,7 @@ class CausalDiffusionInferencePipeline(torch.nn.Module):
                 current_start_frame=current_start_frame,
                 cache_start_frame=cache_start_frame,
                 raw_prompts=raw_prompts,
+                skip_final_cache_update=skip_final_cache_update,
             )
         finally:
             dit.local_attn_size = prev_local_attn_size
@@ -375,7 +380,7 @@ class CausalDiffusionInferencePipeline(torch.nn.Module):
         conditional_dict, conditional_dict_list, unconditional_dict,
         use_cfg, initial_latent, clamp_i2v_first_chunk, return_latents,
         current_start_frame, cache_start_frame,
-        raw_prompts=None,
+        raw_prompts=None, skip_final_cache_update=False,
     ):
 
         if initial_latent is not None and not clamp_i2v_first_chunk:
@@ -633,42 +638,43 @@ class CausalDiffusionInferencePipeline(torch.nn.Module):
                 )
             output[:, cache_start_frame:cache_start_frame + current_num_frames] = latents
 
-            # Step 3.3: rerun with timestep zero to update KV cache using clean context
-            is_scene_cut = self._is_scene_cut(raw_prompts, chunk_index)
+            if chunk_index + 1 < len(all_num_frames) or not skip_final_cache_update:
+                # Step 3.3: rerun with timestep zero to update KV cache using clean context
+                is_scene_cut = self._is_scene_cut(raw_prompts, chunk_index)
 
-            if is_scene_cut and self.shot_clean_recache:
-                print(f"[inference] Scene cut at chunk {chunk_index}, zeroing KV before recache")
-                current_start_tokens = current_start_frame * self.frame_seq_length
-                self._zero_kv_data(self.kv_cache_pos, current_start_tokens)
-                if use_cfg:
-                    self._zero_kv_data(self.kv_cache_neg, current_start_tokens)
+                if is_scene_cut and self.shot_clean_recache:
+                    print(f"[inference] Scene cut at chunk {chunk_index}, zeroing KV before recache")
+                    current_start_tokens = current_start_frame * self.frame_seq_length
+                    self._zero_kv_data(self.kv_cache_pos, current_start_tokens)
+                    if use_cfg:
+                        self._zero_kv_data(self.kv_cache_neg, current_start_tokens)
 
-            self.generator(
-                noisy_image_or_video=latents,
-                conditional_dict=conditional_dict,
-                timestep=timestep * 0,
-                kv_cache=self.kv_cache_pos,
-                crossattn_cache=self.crossattn_cache_pos,
-                current_start=current_start_frame * self.frame_seq_length,
-                cache_start=cache_start_frame * self.frame_seq_length
-            )
-            if use_cfg:
                 self.generator(
                     noisy_image_or_video=latents,
-                    conditional_dict=unconditional_dict,
+                    conditional_dict=conditional_dict,
                     timestep=timestep * 0,
-                    kv_cache=self.kv_cache_neg,
-                    crossattn_cache=self.crossattn_cache_neg,
+                    kv_cache=self.kv_cache_pos,
+                    crossattn_cache=self.crossattn_cache_pos,
                     current_start=current_start_frame * self.frame_seq_length,
                     cache_start=cache_start_frame * self.frame_seq_length
                 )
-
-            # Step 3.3b: pin the current chunk for multi-shot sink on scene cut.
-            if is_scene_cut:
-                print(f"[inference] Scene cut at chunk {chunk_index}, pinning chunk as shot-sink")
-                self._pin_current_chunk(self.kv_cache_pos, current_num_frames)
                 if use_cfg:
-                    self._pin_current_chunk(self.kv_cache_neg, current_num_frames)
+                    self.generator(
+                        noisy_image_or_video=latents,
+                        conditional_dict=unconditional_dict,
+                        timestep=timestep * 0,
+                        kv_cache=self.kv_cache_neg,
+                        crossattn_cache=self.crossattn_cache_neg,
+                        current_start=current_start_frame * self.frame_seq_length,
+                        cache_start=cache_start_frame * self.frame_seq_length
+                    )
+
+                # Step 3.3b: pin the current chunk for multi-shot sink on scene cut.
+                if is_scene_cut:
+                    print(f"[inference] Scene cut at chunk {chunk_index}, pinning chunk as shot-sink")
+                    self._pin_current_chunk(self.kv_cache_pos, current_num_frames)
+                    if use_cfg:
+                        self._pin_current_chunk(self.kv_cache_neg, current_num_frames)
 
             if streaming_decode:
                 if async_vae:
