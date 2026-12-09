@@ -203,6 +203,10 @@ class CausalDiffusionInferencePipelineSP(CausalDiffusionInferencePipeline):
             f"sp_world={get_sp_world_size() if is_sp_enabled() else 1}, dp_rank={dp_rank}"
         )
 
+    def _can_use_three_slot_cache(self, noise, initial_latent, start_frame_index):
+        # Head-sharded attention uses its own layout and update path.
+        return False
+
     def _initialize_kv_cache(self, batch_size, dtype, device):
         """Initialize head-split KV caches for Ulysses SP."""
         kv_cache_pos = []
