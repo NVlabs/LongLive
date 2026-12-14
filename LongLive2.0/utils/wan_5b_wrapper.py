@@ -462,7 +462,8 @@ class WanDiffusionWrapper(torch.nn.Module):
         aug_t: Optional[torch.Tensor] = None,
         cache_start: Optional[int] = None,
         rope_temporal_offset: Optional[torch.Tensor] = None,
-    ) -> torch.Tensor:
+        cache_write_only: bool = False,
+    ):
         prompt_embeds = conditional_dict["prompt_embeds"]
 
         # [B, F] -> [B]
@@ -489,8 +490,14 @@ class WanDiffusionWrapper(torch.nn.Module):
                 kv_cache=kv_cache,
                 crossattn_cache=crossattn_cache,
                 current_start=current_start,
-                cache_start=cache_start
-            ).permute(0, 2, 1, 3, 4)
+                cache_start=cache_start,
+                **({"cache_write_only": True} if cache_write_only else {}),
+            )
+            if cache_write_only:
+                if rope_offset_was_set:
+                    self.model.rope_temporal_offset = prev_rope_temporal_offset
+                return None, None
+            flow_pred = flow_pred.permute(0, 2, 1, 3, 4)
         else:
             if clean_x is not None:
                 # teacher forcing
