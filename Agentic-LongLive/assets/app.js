@@ -564,8 +564,10 @@
     function playIntro() {
       clock = 0; last = null; phase = 0; lastHop = -1; lastC = 0; slide = 0; slideAt = -9;
       caret.classList.remove('gone'); agent.hop(-99); live.textContent = 'streaming'; lastShot = -1;
-      heroEl.classList.add('intro'); heroEl.classList.remove('abs'); ab.style.display = ''; glow.style.opacity = 0; clearMasks();
+      heroEl.classList.add('snap', 'intro'); heroEl.classList.remove('abs'); ab.style.display = ''; glow.style.opacity = 0; clearMasks();
       real.style.visibility = 'hidden'; nowEl.style.opacity = 0; lanes.forEach(l => l.style.opacity = 0);
+      void heroEl.offsetWidth;  // the live view goes at once, without fading through the intro's first state
+      requestAnimationFrame(() => heroEl.classList.remove('snap'));
       setBtn();
     }
     heroEl.classList.add('typing');

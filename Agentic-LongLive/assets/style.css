@@ -55,6 +55,7 @@ sub,sup{font-size:.7em;line-height:0}
 .hero.intro .stage-box{opacity:0;transform:translateY(18px)}
 .hero.intro .hero-q,.hero.abs .hero-q{opacity:0}
 .hero.intro .hero-hint{opacity:0!important}
+.hero.snap .stage-box,.hero.snap .hero-q,.hero.snap .hero-hint,.hero.snap .hero-tag{transition:none!important}
 @keyframes pulse{50%{opacity:.25}}
 .stage-box{position:relative;width:min(var(--col),calc(100vw - 2 * var(--gutter)))}
 .hero .stage-box{width:var(--hero-w)}
