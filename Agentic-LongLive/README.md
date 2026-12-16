@@ -45,7 +45,7 @@ This folder is about 23 MB: some 2,300 small memory pictures and agent logs. Kee
 
 ## Page behaviour
 
-- The hero animates the system at work. `prefers-reduced-motion` is respected.
+- The hero opens on the live view of the system at work; the typed intro animation plays from its "Watch the intro" button. `prefers-reduced-motion` is respected.
 - Videos and animations run only while they are on screen.
 - 2.1 Long stories: three systems (FastH3-Omni, AR, Offline). Hovering a video (tapping it on a touch screen) opens the agent
   view: prompts, the memory in the generator, and the agent's log replayed in step with the video.
