@@ -55,6 +55,7 @@ sub,sup{font-size:.7em;line-height:0}
 .hero.intro .stage-box{opacity:0;transform:translateY(18px)}
 .hero.intro .hero-q,.hero.abs .hero-q{opacity:0}
 .hero.intro .hero-hint{opacity:0!important}
+.hero.snap .stage-box,.hero.snap .hero-q,.hero.snap .hero-hint,.hero.snap .hero-tag{transition:none!important}
 @keyframes pulse{50%{opacity:.25}}
 .stage-box{position:relative;width:min(var(--col),calc(100vw - 2 * var(--gutter)))}
 .hero .stage-box{width:var(--hero-w)}
@@ -62,6 +63,12 @@ sub,sup{font-size:.7em;line-height:0}
 .hero-hint{position:absolute;left:50%;bottom:clamp(14px,3vh,30px);transform:translateX(-50%);font-size:13.5px;font-weight:500;color:var(--ink-2);text-decoration:none;white-space:nowrap;display:flex;flex-direction:column;align-items:center;gap:2px;transition:opacity .8s ease}
 .hero-hint svg{width:18px;height:18px;stroke:var(--ink-2);fill:none;stroke-width:1.6;animation:bob 1.8s ease-in-out infinite}
 @keyframes bob{50%{transform:translateY(4px)}}
+.hero-intro{position:absolute;right:var(--gutter);bottom:calc(clamp(14px,3vh,30px) + 12px);display:flex;align-items:center;gap:6px;padding:6px 12px;border:1px solid var(--rule-2);border-radius:999px;background:rgba(251,250,247,.75);font:500 13px/1 var(--apple);color:var(--ink-2);cursor:pointer;transition:color .2s,border-color .2s,background .2s}
+.hero-intro:hover,.hero-intro:focus-visible{color:var(--g-ink);border-color:var(--g);background:var(--card)}
+.hero-intro svg{width:11px;height:11px;fill:currentColor}
+.hero-intro svg.pl{margin-left:-2px}
+.hero-intro[data-state=play] .sk,.hero-intro[data-state=skip] .pl,.hero-intro[hidden]{display:none}
+@media (max-width:719px){.hero-intro{top:14px;bottom:auto;right:14px}}
 @keyframes fadein{to{opacity:1}}
 @keyframes fadeup{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 

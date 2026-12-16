@@ -521,6 +521,7 @@
         if (e >= 1) {
           phase = 3; ab.style.display = 'none'; glow.style.opacity = 0;
           real.style.webkitMaskImage = real.style.maskImage = '';
+          setBtn();
         }
       }
       if (phase >= 2) renderReal(BASE + (((t - realT0) / T + .25) * SW) % BASE);
@@ -543,10 +544,37 @@
       fit(box, st, W, H, Math.max(200, window.innerHeight - tag.offsetHeight - qEl.offsetHeight - 150));
       if (phase === 0) { lastC = 0; placeCaret(); centerTag(clock); }
     }
+    // The page opens on the live view; the typed intro (tagline, then the generator drifting without memory, then the
+    // wipe to the live view) plays on request from the button and can be skipped.
+    const T_LIVE = Math.max(T_END + 1.4, T_AB + TW + WIPE + 1.2), btn = $('#heroIntro');
+    function setBtn() {
+      if (!btn) return;
+      const intro = phase < 3;
+      btn.dataset.state = intro ? 'skip' : 'play';
+      btn.setAttribute('aria-label', intro ? 'Skip the intro animation' : 'Watch the intro animation');
+    }
+    function clearMasks() { ab.style.webkitMaskImage = ab.style.maskImage = real.style.webkitMaskImage = real.style.maskImage = ''; }
+    function goLive() {
+      clock = T_LIVE; last = null; phase = 3; realT0 = clock; lastHop = -1;
+      caret.classList.add('gone'); caret.classList.remove('blink'); tag.style.transform = '';
+      heroEl.classList.remove('intro', 'abs'); ab.style.display = 'none'; glow.style.opacity = 0; clearMasks();
+      real.style.visibility = ''; nowEl.style.opacity = 1; lanes.forEach(l => l.style.opacity = 1);
+      setBtn();
+    }
+    function playIntro() {
+      clock = 0; last = null; phase = 0; lastHop = -1; lastC = 0; slide = 0; slideAt = -9;
+      caret.classList.remove('gone'); agent.hop(-99); live.textContent = 'streaming'; lastShot = -1;
+      heroEl.classList.add('snap', 'intro'); heroEl.classList.remove('abs'); ab.style.display = ''; glow.style.opacity = 0; clearMasks();
+      real.style.visibility = 'hidden'; nowEl.style.opacity = 0; lanes.forEach(l => l.style.opacity = 0);
+      void heroEl.offsetWidth;  // the live view goes at once, without fading through the intro's first state
+      requestAnimationFrame(() => heroEl.classList.remove('snap'));
+      setBtn();
+    }
     heroEl.classList.add('typing');
     size(); window.addEventListener('resize', size);
     if (document.fonts) document.fonts.ready.then(size);
     if (RM) {
+      if (btn) btn.hidden = true;
       phase = 3; CH.forEach(c => c.classList.toggle('on', c.dataset.p !== 'x')); caret.classList.add('gone');
       heroEl.classList.remove('intro', 'abs'); ab.style.display = 'none'; real.style.visibility = '';
       lanes.forEach(l => l.style.opacity = 1); nowEl.style.opacity = 1;
@@ -554,6 +582,12 @@
       agent.draw(0, { x: DOCK[0], y: DOCK[1], s: DOCK[2], a: 1, busy: 0, pp: -1, look: null });
       return { pause() {}, resume() {} };
     }
+    goLive(); step(clock);
+    if (btn) btn.addEventListener('click', e => {
+      e.preventDefault(); e.stopPropagation();
+      if (phase < 3) goLive(); else playIntro();
+      step(clock);
+    });
     running = true; requestAnimationFrame(frame);
     return {
       pause() { running = false; },
@@ -562,13 +596,14 @@
   })();
 
   (function () {
-    const inner = $('#heroInner'), nav = $('#nav'), heroEl = $('#hero'), hint = $('.hero-hint');
+    const inner = $('#heroInner'), nav = $('#nav'), heroEl = $('#hero'), hint = $('.hero-hint'), intro = $('#heroIntro');
     let ticking = false;
     function onScroll() {
       const h = window.innerHeight, y = window.scrollY, p = clamp(y / (h * .9), 0, 1);
       inner.style.transform = `translateY(${-p * 22}vh) scale(${1 - .12 * p})`;
       inner.style.opacity = String(1 - p * 1.15);
       hint.style.opacity = String(Math.max(0, 1 - p * 3));
+      if (intro) { intro.style.opacity = String(Math.max(0, 1 - p * 3)); intro.style.visibility = p > .34 ? 'hidden' : ''; }
       nav.classList.toggle('on', y > h * .75);
       if (p >= 1) hero.pause(); else hero.resume();
       ticking = false;
