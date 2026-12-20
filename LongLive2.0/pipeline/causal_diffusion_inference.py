@@ -83,6 +83,8 @@ class CausalDiffusionInferencePipeline(torch.nn.Module):
         self.crossattn_cache_neg = None
         self.args = args
         self.num_frame_per_block = getattr(args, "num_frame_per_block", 1)
+        self.three_slot_cache = section_get(args, "inference", "three_slot_cache", False)
+        self._three_slot_active = False
         self.quantize_kv = getattr(args, "kv_quant", False)
         self.kv_quant_scale_rule = getattr(args, "kv_quant_scale_rule", "mse")
         self.kv_quant_backend = getattr(args, "kv_quant_backend", "cuda")
@@ -229,6 +231,11 @@ class CausalDiffusionInferencePipeline(torch.nn.Module):
             device=noise.device,
             dtype=noise.dtype
         )
+
+        three_slot = self._can_use_three_slot_cache(noise, initial_latent, start_frame_index)
+        if self._three_slot_active != three_slot:
+            self.clear_cache()
+            self._three_slot_active = three_slot
 
         # Step 1: Initialize KV cache to all zeros
         if self.kv_cache_pos is not None:
@@ -574,6 +581,11 @@ class CausalDiffusionInferencePipeline(torch.nn.Module):
             ]
             latents = noisy_input
 
+            if self._three_slot_active:
+                for page in self.kv_cache_pos:
+                    page["clean_write"] = False
+                    page["scene_cut"] = is_shot_boundary
+
             # Step 3.1: Spatial denoising loop
             sample_scheduler = self._initialize_sample_scheduler(noise)
             for _, t in enumerate(tqdm(sample_scheduler.timesteps)):
@@ -641,6 +653,10 @@ class CausalDiffusionInferencePipeline(torch.nn.Module):
             if chunk_index + 1 < len(all_num_frames) or not skip_final_cache_update:
                 # Step 3.3: rerun with timestep zero to update KV cache using clean context
                 is_scene_cut = self._is_scene_cut(raw_prompts, chunk_index)
+
+                if self._three_slot_active:
+                    for page in self.kv_cache_pos:
+                        page["clean_write"] = True
 
                 if is_scene_cut and self.shot_clean_recache:
                     print(f"[inference] Scene cut at chunk {chunk_index}, zeroing KV before recache")
@@ -777,6 +793,21 @@ class CausalDiffusionInferencePipeline(torch.nn.Module):
             video = (video * 0.5 + 0.5).clamp(0, 1)
             return video
 
+    def _can_use_three_slot_cache(self, noise, initial_latent, start_frame_index):
+        """Three completed blocks plus the live block must cover the whole window."""
+        return (
+            self.three_slot_cache and not torch.is_grad_enabled()
+            and self.guidance_scale == 1.0 and not self.quantize_kv
+            and noise.dtype == torch.bfloat16 and noise.shape[0] == 1
+            and math.prod(noise.shape[-2:]) // 4 == self.frame_seq_length
+            and self.local_attn_size == 32 and self.num_frame_per_block == 8
+            and self.global_sink_size == self.sink_size == 8 and self.multi_shot_sink
+            and not self.shot_clean_recache and not self.independent_first_frame
+            and initial_latent is None and start_frame_index == 0
+            and getattr(self.generator, "_compiled_model_call", None) is None
+            and os.environ.get("LLV2_DEFER_KV_UPDATES") != "1"
+        )
+
     def _initialize_kv_cache(self, batch_size, dtype, device):
         """
         Initialize a Per-GPU KV cache for the Wan model.
@@ -793,6 +824,8 @@ class CausalDiffusionInferencePipeline(torch.nn.Module):
             kv_cache_size = 3 * self.num_frame_per_block * self.frame_seq_length
 
         block_token_size = self.num_frame_per_block * self.frame_seq_length
+        if self._three_slot_active:
+            kv_cache_size = 3 * block_token_size
         max_blocks = kv_cache_size // block_token_size
 
         if self.quantize_kv:
