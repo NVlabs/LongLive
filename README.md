@@ -113,6 +113,7 @@ Agentic LongLive runs its LongLive-2.0 generator from `LongLive2.0/`
 
 ## News
 
+- 🎉 [2026.12.20] [Long-WAM](Long-WAM) and [LongLive-Plug](LongLive-Plug) are accepted by **ICLR-2027**.
 - 🔥 [2026.12.02] We release the Agentic LongLive [RL memory planner](https://huggingface.co/Efficient-Large-Model/Agentic-LongLive-Planner-Qwen3-8B) (Qwen3-8B + GRPO LoRA, merged), trained with the released RL recipe.
 - 🔥 [2026.11.25] The [Agentic LongLive paper](https://arxiv.org/abs/2611.34907) is available on arXiv and [Hugging Face Papers](https://huggingface.co/papers/2611.34907).
 - 🔥 [2026.11.24] We release **Agentic LongLive**: an asynchronous LLM memory agent for real-time long video generation, with the full system on LongLive-2.0 and MiniMax-H3 generators, the LongStory-Online benchmark, robot-video memory and RL training of the memory planner. → [`Agentic-LongLive/`](Agentic-LongLive) · [Project page](https://nvlabs.github.io/LongLive/Agentic-LongLive/)
@@ -340,14 +341,14 @@ Please consider citing our work if you find it useful. Click a paper to show its
 <summary><b>Long-WAM</b>: Scaling the Context of World-Action Models</summary>
 
 ```bibtex
-@article{huang2026longwam,
+@inproceedings{huang2026longwam,
   title={Long-WAM: Scaling the Context of World-Action Models},
   author={Wei Huang and Bohan Zhang and Chenzhi Liu and Isabella Liu and
           Shuai Yang and Weian Mao and Luozhou Wang and Yicheng Xiao and
           Weifeng Lin and Qixin Hu and Bryan Chu and Sifei Liu and
           Linxi Fan and Xiaojuan Qi and Song Han and Yukang Chen},
-  journal={arXiv preprint arXiv: 2610.10528},
-  year={2026},
+  booktitle={ICLR},
+  year={2027},
 }
 ```
 
@@ -357,13 +358,13 @@ Please consider citing our work if you find it useful. Click a paper to show its
 <summary><b>LongLive-Plug</b>: Once-for-All Distillation for Video Generation</summary>
 
 ```bibtex
-@article{yang2026longliveplug,
+@inproceedings{yang2026longliveplug,
   title  = {LongLive-Plug: Once-for-All Distillation for Video Generation},
   author = {Shuai Yang and Luozhou Wang and Wei Huang and ZhiFei Chen and
             Bohan Zhang and Xiao Fu and Qianli Ma and Chen-Hsuan Lin and
             Weian Mao and Bryan Chu and Song Han and Yukang Chen},
-  journal={arXiv preprint arXiv: 2609.38154},
-  year   = {2026}
+  booktitle = {ICLR},
+  year   = {2027}
 }
 ```
 
