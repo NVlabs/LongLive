@@ -313,6 +313,37 @@ Inference notes:
 - `inference.multi_shot_sink` enables the multi-shot attention sink.
 - `inference.multi_shot_rope_offset` controls the multi-shot RoPE offset.
 
+### Three-slot BF16 history
+
+For a single text-to-video request, the cache can store three completed
+eight-frame blocks and use the current block's K/V directly during attention.
+This preserves the 32-latent-frame attention window, the eight-frame global
+sink and the pinned shot block across evictions.
+
+To opt in, use these settings in `configs/inference.yaml` (the option defaults
+to `false`):
+
+```yaml
+model_kwargs:
+  local_attn_size: 32
+  num_frame_per_block: 8
+inference:
+  three_slot_cache: true
+  sink_size: 8
+  multi_shot_sink: true
+  guidance_scale: 1.0
+  kv_quant: false
+  shot_clean_recache: false
+```
+
+With `multi_shot_sink: true`, the pipeline uses `sink_size` as the global
+sink size. Run eager, single-GPU BF16 inference with gradients disabled, a
+batch size of one and unquantized K/V. Start at frame zero with no initial
+latent, use the configured spatial token count per frame, and leave
+`inference.independent_first_frame` disabled. The generator must be
+uncompiled and `LLV2_DEFER_KV_UPDATES` must be unset or set to a value other
+than `1`. Requests outside these conditions use the existing cache layout.
+
 ### Image-to-Video (I2V) Inference
 
 I2V conditions the rollout on a single image: its latent is held clean
