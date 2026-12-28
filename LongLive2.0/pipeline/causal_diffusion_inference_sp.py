@@ -248,7 +248,11 @@ class CausalDiffusionInferencePipelineSP(CausalDiffusionInferencePipeline):
                 "pinned_len": torch.tensor([0], dtype=torch.long, device=device),
             }
             kv_cache_pos.append({key: value.clone() if torch.is_tensor(value) else value for key, value in entry.items()})
-            kv_cache_neg.append({key: value.clone() if torch.is_tensor(value) else value for key, value in entry.items()})
+            if self.guidance_scale != 1.0:
+                kv_cache_neg.append({
+                    key: value.clone() if torch.is_tensor(value) else value
+                    for key, value in entry.items()
+                })
 
         self.kv_cache_pos = kv_cache_pos
         self.kv_cache_neg = kv_cache_neg
