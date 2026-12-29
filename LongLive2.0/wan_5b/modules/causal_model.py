@@ -547,7 +547,28 @@ class CausalWanSelfAttention(nn.Module):
                 _cache_local_end = kv_cache["local_end_index"].item()
 
             cache_update_info = None
-            if self.local_attn_size != -1 and (current_end > _cache_global_end) and (
+            if "clean_write" in kv_cache:
+                # Physical slots contain the history for this block. Logical
+                # indices still address the four-block window for shot pinning.
+                past = min(current_start, kv_cache_size)
+                local_end_index = past + num_new_tokens
+                temp_k = torch.cat((kv_cache["k"][:, :past], key_to_cache), dim=1)
+                temp_v = torch.cat((kv_cache["v"][:, :past], v), dim=1)
+                rolls = current_end > _cache_global_end and _cache_local_end == self.max_attention_size
+                if rolls and has_pinned and pinned_start_val >= effective_sink:
+                    kv_cache["pinned_start"].sub_(num_new_tokens)
+
+                if kv_cache["clean_write"]:
+                    # On a full window the next block evicts slot 1, unless
+                    # the new shot anchor occupies it (then evict slot 2).
+                    pin = past if kv_cache["scene_cut"] else pinned_start_val
+                    last_slot = kv_cache_size - num_new_tokens
+                    dest = min(past, last_slot)
+                    for buffer, fresh in ((kv_cache["k"], key_to_cache), (kv_cache["v"], v)):
+                        if past == kv_cache_size and pin != num_new_tokens:
+                            buffer[:, num_new_tokens:last_slot].copy_(buffer[:, last_slot:])
+                        buffer[:, dest:dest + num_new_tokens].copy_(fresh)
+            elif self.local_attn_size != -1 and (current_end > _cache_global_end) and (
                     num_new_tokens + _cache_local_end > kv_cache_size):
                 num_evicted_tokens = num_new_tokens + _cache_local_end - kv_cache_size
                 num_rolled_tokens = _cache_local_end - num_evicted_tokens - effective_sink
