@@ -25,6 +25,7 @@ class _Generator(torch.nn.Module):
             setattr(self.model.layer, name, torch.nn.Identity())
 
     def forward(self, noisy_image_or_video, conditional_dict, kv_cache, current_start, **kwargs):
+        assert kwargs.get("cache_write_only", False) == kv_cache[0].get("clean_write", False)
         x = noisy_image_or_video.flatten(2) + conditional_dict["prompt_embeds"].item() / 100
         output, update = self.model.layer(
             x, seq_lens=None, grid_sizes=torch.tensor([[8, 1, 1]]),
@@ -88,3 +89,73 @@ def test_evictions_and_shot_switches_on_reused_pipeline():
             for (k, v), (expected_k, expected_v) in zip(windows, reference):
                 assert torch.equal(k, expected_k)
                 assert torch.equal(v, expected_v)
+
+
+@torch.inference_mode()
+def test_final_layer_clean_write_matches_full_pass(monkeypatch):
+    """Compare every cache page after each write and consume it on the next read."""
+    from copy import deepcopy
+    from unittest.mock import Mock
+
+    # A small real two-layer model; use portable attention and RoPE on CPU.
+    def attention(q, k, v, **kwargs):
+        weights = (q.transpose(1, 2) @ k.transpose(1, 2).transpose(-1, -2))
+        return (weights.softmax(-1) @ v.transpose(1, 2)).transpose(1, 2)
+
+    monkeypatch.setattr(causal_model, "attention", attention)
+    monkeypatch.setattr(causal_model, "flash_attention", attention)
+    monkeypatch.setattr(causal_model, "_TRITON_ADALN_ENABLED", False)
+    monkeypatch.setattr(causal_model, "_TRITON_ROPE_ENABLED", False)
+    monkeypatch.setattr(causal_model, "_FREQS_I_CACHE_ENABLED", False)
+    monkeypatch.setattr(causal_model, "_CURRENT_GRID_META", {})
+    generator = torch.Generator().manual_seed(73)
+    model = causal_model.CausalWanModel(
+        dim=12, ffn_dim=24, freq_dim=8, num_heads=1, num_layers=2,
+        text_dim=4, text_len=3, in_dim=2, out_dim=2, local_attn_size=32,
+        num_frame_per_block=8, sink_size=8,
+    ).eval()
+    # The default output head starts at zero, which would mask a bad cache read.
+    model.head.head.weight.normal_(generator=generator)
+    for block in model.blocks:
+        block.self_attn.max_attention_size = 32
+        block.self_attn.global_sink_size = 8
+    reference = [
+        dict(k=torch.zeros(1, 24, 1, 12), v=torch.zeros(1, 24, 1, 12),
+             global_end_index=torch.tensor(0), local_end_index=torch.tensor(0),
+             pinned_start=torch.tensor(-1), pinned_len=torch.tensor(0))
+        for _ in model.blocks
+    ]
+    candidate = deepcopy(reference)
+    head = Mock(wraps=model.head.forward)
+    final_q = Mock(wraps=model.blocks[-1].self_attn.q.forward)
+    monkeypatch.setattr(model.head, "forward", head)
+    monkeypatch.setattr(model.blocks[-1].self_attn.q, "forward", final_q)
+    context = torch.randn(1, 3, 4, generator=generator)
+
+    for chunk in range(12):
+        for clean in (False, True):
+            latent = torch.randn(1, 2, 8, 2, 2, generator=generator)
+            kwargs = dict(t=torch.full((1, 8), 0 if clean else 937),
+                          context=context, seq_len=8, current_start=8 * chunk,
+                          crossattn_cache=[None, None])
+            for pages in (reference, candidate):
+                for page in pages:
+                    page.update(clean_write=clean, scene_cut=(chunk == 4))
+            expected = model(latent, kv_cache=reference, **kwargs)
+            head.reset_mock()
+            final_q.reset_mock()
+            actual = model(latent, kv_cache=candidate, cache_write_only=clean, **kwargs)
+            if clean:
+                assert actual is None
+                head.assert_not_called()
+                final_q.assert_not_called()
+            else:
+                assert torch.equal(actual, expected)
+            for ref, got in zip(reference, candidate):
+                for key in ("k", "v", "global_end_index", "local_end_index",
+                            "pinned_start", "pinned_len"):
+                    assert torch.equal(ref[key], got[key]), (chunk, clean, key)
+                if clean and chunk == 4:
+                    for page in (ref, got):
+                        page["pinned_start"].fill_(24)
+                        page["pinned_len"].fill_(8)

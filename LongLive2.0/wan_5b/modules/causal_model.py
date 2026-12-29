@@ -339,6 +339,7 @@ class CausalWanSelfAttention(nn.Module):
         method="linear",
         original_seq_len=None,
         temporal_offset=0.0,
+        cache_write_only=False,
     ):
         r"""
         Args:
@@ -358,14 +359,12 @@ class CausalWanSelfAttention(nn.Module):
         if cache_start is None:
             cache_start = current_start
 
-        # query, key, value function
-        def qkv_fn(x):
+        if cache_write_only and (kv_cache is None or not kv_cache.get("clean_write")):
+            raise ValueError("cache_write_only requires a three-slot clean write")
+        if not cache_write_only:
             q = self.norm_q(self.q(x)).view(b, s, n, d)
-            k = self.norm_k(self.k(x)).view(b, s, n, d)
-            v = self.v(x).view(b, s, n, d)
-            return q, k, v
-
-        q, k, v = qkv_fn(x)
+        k = self.norm_k(self.k(x)).view(b, s, n, d)
+        v = self.v(x).view(b, s, n, d)
 
         if kv_cache is None:
             # Teacher-forcing training doubles sequence length with clean/noisy halves.
@@ -467,19 +466,19 @@ class CausalWanSelfAttention(nn.Module):
                 frame_seqlen = math.prod(grid_sizes[0][1:]).item()
                 num_new_frames = grid_sizes[0][0].item()
                 h, w = grid_sizes[0][1].item(), grid_sizes[0][2].item()
-            num_new_tokens = q.shape[1]
+            num_new_tokens = s
             current_end = current_start + num_new_tokens
             # iter-30: build Python-int grid once; pass to all rope_apply calls
             # below so they skip the .tolist() graph break.
-            b = q.shape[0]
             grid_py = [(num_new_frames, h, w)] * b
 
             if not use_relative_rope:
                 current_start_frame = current_start // frame_seqlen
-                roped_query = causal_rope_apply(
-                    q, grid_py, freqs, start_frame=current_start_frame, t_scale=t_scale,
-                    method=method, original_seq_len=original_seq_len,
-                    temporal_offset=temporal_offset).type_as(v)
+                if not cache_write_only:
+                    roped_query = causal_rope_apply(
+                        q, grid_py, freqs, start_frame=current_start_frame, t_scale=t_scale,
+                        method=method, original_seq_len=original_seq_len,
+                        temporal_offset=temporal_offset).type_as(v)
                 roped_key = causal_rope_apply(
                     k, grid_py, freqs, start_frame=current_start_frame, t_scale=t_scale,
                     method=method, original_seq_len=original_seq_len,
@@ -568,6 +567,9 @@ class CausalWanSelfAttention(nn.Module):
                         if past == kv_cache_size and pin != num_new_tokens:
                             buffer[:, num_new_tokens:last_slot].copy_(buffer[:, last_slot:])
                         buffer[:, dest:dest + num_new_tokens].copy_(fresh)
+                    # No later layer consumes the activation on a write-only pass.
+                    if cache_write_only:
+                        return None, (current_end, local_end_index, cache_update_info)
             elif self.local_attn_size != -1 and (current_end > _cache_global_end) and (
                     num_new_tokens + _cache_local_end > kv_cache_size):
                 num_evicted_tokens = num_new_tokens + _cache_local_end - kv_cache_size
@@ -868,6 +870,7 @@ class CausalWanAttentionBlock(nn.Module):
         method="linear",
         original_seq_len=None,
         temporal_offset=0.0,
+        cache_write_only=False,
     ):
         r"""
         Args:
@@ -902,8 +905,11 @@ class CausalWanAttentionBlock(nn.Module):
             freqs, block_mask, kv_cache, current_start, cache_start, t_scale=t_scale,
             use_relative_rope=use_relative_rope,
             method=method, original_seq_len=original_seq_len,
-            temporal_offset=temporal_offset)
-        
+            temporal_offset=temporal_offset,
+            **({"cache_write_only": True} if cache_write_only else {}))
+
+        if cache_write_only:
+            return None, self_attn_result[1]
         if kv_cache is not None:
             y, cache_update_info = self_attn_result
         else:
@@ -1518,6 +1524,7 @@ class CausalWanModel(ModelMixin, ConfigMixin):
         current_start: int = 0,
         cache_start: int = 0,
         defer_cache_updates: bool = False,
+        cache_write_only: bool = False,
     ):
         r"""
         Run the diffusion model with kv caching.
@@ -1619,6 +1626,8 @@ class CausalWanModel(ModelMixin, ConfigMixin):
         cache_update_info = None
         cache_update_infos = []  # Collect cache updates from every block.
         for block_index, block in enumerate(self.blocks):
+            if cache_write_only and block_index == len(self.blocks) - 1:
+                kwargs["cache_write_only"] = True
             if torch.is_grad_enabled() and self.gradient_checkpointing:
                 kwargs.update(
                     {
@@ -1666,6 +1675,9 @@ class CausalWanModel(ModelMixin, ConfigMixin):
         # mutation does not happen inside the compiled forward.
         if kv_cache is not None and cache_update_infos and not defer_cache_updates:
             self._apply_cache_updates(kv_cache, cache_update_infos)
+
+        if cache_write_only:
+            return (None, cache_update_infos) if defer_cache_updates else None
 
         # head
         x = self.head(x, e.unsqueeze(2))
